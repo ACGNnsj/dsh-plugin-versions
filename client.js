@@ -183,17 +183,16 @@ window.__ModuleLoader__.load({
     }
 
     const CACHE_KEY = "dsh-plugin-versions:cache:v1";
-    // 每个 listVersions 是一次或多个 pnpm/网络请求；宿主内部还有自己的并发上限，
-    // 所以外层压到 3 路：比串行快数倍，又不会一次打出几十个子进程。
-    const CHECK_CONCURRENCY = 3;
+    // 更新检查的并发：宿主每个包内部还有自己的并发（默认 4 路逐版本查询），
+    // 外层只负责把包喂进去，所以宽度按「同时在跑的包数」算。
+    // 实测本机 61 个可查包跑完一轮：2 路 105s、4 路 65-75s、6 路 78s、12 路 90s ——
+    // 12 路 × 宿主内层 4 路 = 48 个 pnpm 同时抢机器，反而更慢，所以外层留 4 路。
+    const CHECK_LANES = 4;
+    // 单包上限交给宿主（它自己每条 registry 查询 20s 超时、最多 20 个候选版本）；
+    // 客户端不再自己掐表，否则一个慢包会被记成「检查失败」，而宿主那边还在跑。
     // 这台机器直连 registry.npmjs.org 每次要 ~1 秒；国内镜像 ~75 毫秒，且宿主会把它当第一顺位、
-    // 镜像没收录时自动回落到配置的 registry。第一次查询兼当测速，慢就退回宿主配置。
+    // 镜像没收录时自动回落到配置的 registry。镜像整体不通时（连续失败）自动交还宿主选源。
     const FAST_REGISTRY = "https://registry.npmmirror.com";
-    const PROBE_MS = 3000;
-    // 走镜像时每次查询只有几百毫秒，可以多开几路（实测 12 个包：6 路 6.32s、9 路 6.06s、12 路 4.71s、16 路 5.18s）；
-    // 退回慢 registry 时仍是 3 路，避免一次打出几十个 pnpm 去抢那条 1 秒一条的链路。
-    // ponytail: 全开到 min(12, rest.length)，镜像扛得住才这么干；宿主内层还有 4 并发，若以后镜像限流就调小。
-    const FAST_CONCURRENCY = 12;
 
     function readCache() {
       try {
@@ -306,6 +305,7 @@ window.__ModuleLoader__.load({
       React.useEffect(() => {
         if (state.status !== "ready" || !pmState) return undefined;
         let cancelled = false;
+        const round = new AbortController();
         const age = (name) => {
           const r = rowsRef.current[name];
           return (r && r.status === "ready" && r.at) ? r.at : 0;
@@ -320,9 +320,30 @@ window.__ModuleLoader__.load({
           localRows = Object.assign({}, localRows, { [name]: { status: "loading" } });
           setRows(localRows);
         };
+        // 宿主的 listVersions 支持第三个 AbortSignal；旧版 DSH 只收两个业务参数，
+        // 撞上参数个数报错就退回两参调用，不影响这一轮其余包。
+        let useSignal = true;
         const fetchOne = async (name, options) => {
+          const ctrl = new AbortController();
+          const onRoundAbort = () => ctrl.abort();
+          if (round.signal.aborted) ctrl.abort();
+          else round.signal.addEventListener("abort", onRoundAbort, { once: true });
+          const call = (withSignal) => (withSignal
+            ? pmState.listVersions(name, options, ctrl.signal)
+            : pmState.listVersions(name, options));
           try {
-            const res = await pmState.listVersions(name, options);
+            let res = null;
+            try {
+              res = await call(useSignal);
+            } catch (err) {
+              const msg = String((err && err.message) || err);
+              if (useSignal && /business argument/i.test(msg)) {
+                useSignal = false;
+                res = await call(false);
+              } else {
+                throw err;
+              }
+            }
             if (res && res.ok === false) {
               const e = res.error || {};
               return { status: "error", error: String(e.message || e.code || "listVersions 失败") };
@@ -330,6 +351,8 @@ window.__ModuleLoader__.load({
             return { status: "ready", list: (res && res.ok === true ? res.value : res) || null, at: Date.now() };
           } catch (err) {
             return { status: "error", error: String((err && err.message) || err) };
+          } finally {
+            round.signal.removeEventListener("abort", onRoundAbort);
           }
         };
         let sinceFlush = 0;
@@ -345,33 +368,29 @@ window.__ModuleLoader__.load({
           }
         };
         (async () => {
-          let hint = FAST_REGISTRY;
-          let rest = queue;
-          if (queue.length) {
-            const head = queue[0];
-            rest = queue.slice(1);
-            markLoading(head.name);
-            const t0 = Date.now();
-            const value = await fetchOne(head.name, { registry: FAST_REGISTRY });
-            if (Date.now() - t0 > PROBE_MS) hint = undefined;
-            if (cancelled) return;
-            commit(head.name, value);
-          }
-          const options = hint === undefined ? {} : { registry: hint };
+          let options = { registry: FAST_REGISTRY };
           let cursor = 0;
+          let done = 0;
+          let errors = 0;
           const worker = async () => {
             while (!cancelled) {
               const index = cursor;
               cursor += 1;
-              if (index >= rest.length) return;
-              const b = rest[index];
+              if (index >= queue.length) return;
+              const b = queue[index];
               markLoading(b.name);
               const value = await fetchOne(b.name, options);
               if (cancelled) return;
+              done += 1;
+              if (value.status === "error") {
+                errors += 1;
+                // 镜像整体不通（前 8 个里错 3 个）就把选源交还宿主，别在一棵树上吊死。
+                if (done <= 8 && errors >= 3) options = {};
+              }
               commit(b.name, value);
             }
           };
-          const lanes = Math.min(hint === undefined ? CHECK_CONCURRENCY : FAST_CONCURRENCY, rest.length);
+          const lanes = Math.min(CHECK_LANES, queue.length);
           const workers = [];
           for (let i = 0; i < lanes; i += 1) workers.push(worker());
           await Promise.all(workers);
@@ -386,7 +405,7 @@ window.__ModuleLoader__.load({
           }
           setRefreshing(false);
         })();
-        return () => { cancelled = true; };
+        return () => { cancelled = true; round.abort(); };
       }, [state.status, state.bundles, pmState]);
 
       const isFailedSlot = (slot) => {
