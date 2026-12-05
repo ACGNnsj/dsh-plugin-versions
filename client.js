@@ -64,7 +64,26 @@ window.__ModuleLoader__.load({
       return out[0] || null;
     }
 
+    // 组件卸载后仍然要活着的「列表上下文」：从官方详情页返回时恢复搜索词、滚动位置与焦点。
+    const listContext = { query: "", scrollTop: 0, container: null, lastOpened: null, pendingFocus: false };
+
+    function rememberListContext(name) {
+      try {
+        // 只在点开的那一刻读一次位置：之后跳转到底部之类的人工滚动不算用户的位置。
+        const el = pickScrollable();
+        if (el) {
+          listContext.container = el;
+          listContext.scrollTop = el.scrollTop;
+        }
+      } catch (e) { /* 忽略：记不住位置不影响功能 */ }
+      if (name) { listContext.lastOpened = name; listContext.pendingFocus = true; }
+    }
+
+    // 「跳到底部」的重试用令牌控制：回到列表时作废旧的重试，别让它继续滚这张表。
+    let jumpToken = 0;
+
     function scrollPluginPageToBottom() {
+      const token = ++jumpToken;
       const attempt = () => {
         try {
           const el = pickScrollable();
@@ -75,6 +94,7 @@ window.__ModuleLoader__.load({
       };
       let left = 0;
       const tick = () => {
+        if (token !== jumpToken) return;
         attempt();
         left += 1;
         if (left < 16) setTimeout(tick, 200);
@@ -247,7 +267,14 @@ window.__ModuleLoader__.load({
       const [refreshing, setRefreshing] = React.useState(true);
       const [nonce, setNonce] = React.useState(0);
       const [pmState, setPmState] = React.useState(null);
-      const [query, setQuery] = React.useState("");
+      const [query, setQuery] = React.useState(listContext.query);
+      const btnRefs = React.useRef({});
+      const restoreRef = React.useRef(false);
+
+      React.useEffect(() => {
+        // 回到列表时作废上一次「跳到底部」的重试，否则它会把恢复好的位置又推到底。
+        jumpToken += 1;
+      }, []);
 
       React.useEffect(() => {
         let cancelled = false;
@@ -408,6 +435,44 @@ window.__ModuleLoader__.load({
         return () => { cancelled = true; round.abort(); };
       }, [state.status, state.bundles, pmState]);
 
+      // 从官方详情页（或别的标签页）返回时，把搜索词、滚动位置和焦点恢复到离开前的样子。
+      React.useEffect(() => {
+        if (restoreRef.current) return undefined;
+        if (state.status !== "ready") return undefined;
+        restoreRef.current = true;
+        const target = listContext.scrollTop;
+        const name = listContext.pendingFocus ? listContext.lastOpened : null;
+        listContext.pendingFocus = false;
+        let tries = 0;
+        let timer = null;
+        const attempt = () => {
+          let done = true;
+          try {
+            const remembered = listContext.container;
+            const el = (remembered && remembered.isConnected) ? remembered : pickScrollable();
+            if (name) {
+              const btn = btnRefs.current[name];
+              // 只在没人抢过焦点时抢，避免把用户刚点的地方顶掉。
+              if (btn && (!document.activeElement || document.activeElement === document.body)) {
+                btn.focus({ preventScroll: true });
+              } else if (!btn) {
+                done = false;
+              }
+            }
+            if (target > 0) {
+              if (el && el.scrollHeight - el.clientHeight >= target) el.scrollTop = target;
+              else done = false;
+            }
+          } catch (e) { /* 忽略：恢复失败不影响使用 */ }
+          if (!done) {
+            tries += 1;
+            if (tries < 12) timer = setTimeout(attempt, 150);
+          }
+        };
+        timer = setTimeout(attempt, 120);
+        return () => { if (timer) clearTimeout(timer); };
+      }, [state.status]);
+
       const isFailedSlot = (slot) => {
         if (!slot) return false;
         if (slot.status === "error") return true;
@@ -440,7 +505,7 @@ window.__ModuleLoader__.load({
             value: query,
             placeholder: "搜索包名…",
             "aria-label": "搜索包名",
-            onChange: (e) => setQuery(e.target.value),
+            onChange: (e) => { listContext.query = e.target.value; setQuery(e.target.value); },
             style: { font: "inherit", color: "inherit", background: "transparent", border: "1px solid rgba(128,128,128,0.35)", borderRadius: "6px", padding: "2px 8px", minWidth: "180px" }
           }),
           q ? h("span", { style: S.muted }, "命中 " + installed.filter((b) => String(b.name || "").toLowerCase().includes(q)).length + " / " + installed.length) : null
@@ -530,7 +595,8 @@ window.__ModuleLoader__.load({
           ? h("button", {
               type: "button",
               title: (b.description || b.name) + (latestTitle ? " · " + latestTitle : ""),
-              onClick: (e) => { if (e && e.stopPropagation) e.stopPropagation(); openPackage(b.name); scrollPluginPageToBottom(); },
+              ref: (el) => { if (el) btnRefs.current[b.name] = el; else delete btnRefs.current[b.name]; },
+              onClick: (e) => { if (e && e.stopPropagation) e.stopPropagation(); rememberListContext(b.name); openPackage(b.name); scrollPluginPageToBottom(); },
               style: Object.assign({}, S.name, { font: "inherit", color: "inherit", background: "transparent", border: "none", padding: 0, cursor: "pointer", textAlign: "left" })
             }, b.name)
           : h("span", { style: S.name }, b.name);
@@ -538,7 +604,7 @@ window.__ModuleLoader__.load({
           key: b.name,
           style: Object.assign({}, S.row, canOpen ? S.click : {}),
           title: (b.description || b.name) + (latestTitle ? " · " + latestTitle : ""),
-          onClick: canOpen ? () => { openPackage(b.name); scrollPluginPageToBottom(); } : undefined
+          onClick: canOpen ? () => { rememberListContext(b.name); openPackage(b.name); scrollPluginPageToBottom(); } : undefined
         },
           nameNode,
           h("span", null, b.version || "—"),
