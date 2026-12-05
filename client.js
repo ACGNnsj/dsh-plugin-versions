@@ -213,6 +213,24 @@ window.__ModuleLoader__.load({
     // 这台机器直连 registry.npmjs.org 每次要 ~1 秒；国内镜像 ~75 毫秒，且宿主会把它当第一顺位、
     // 镜像没收录时自动回落到配置的 registry。镜像整体不通时（连续失败）自动交还宿主选源。
     const FAST_REGISTRY = "https://registry.npmmirror.com";
+    // 缓存新鲜期：这段时间内再进「版本一览」直接用上次的检查结果，不重跑整轮。
+    // 61 个可查包跑一轮实测 65-75s，registry 慢的时候要二十来分钟 ——
+    // 新鲜期必须比一轮还长，否则缓存刚写好就过期了，来回切一次详情页就得重查，等于没缓存。
+    // 30 分钟是取舍：短了挡不住慢 registry，长了「检查于」会明显过时。
+    // 点「刷新」仍然强制重查。
+    // 新鲜期按「上一轮整轮跑完的时间」算（就是表头显示的「检查于」），不按每包各自的查询时间：
+    // 一轮本身要好几分钟，按每包时间算的话，先查完的包在整轮结束时就已经过期了，
+    // 回列表又得重查一轮。
+    const CACHE_TTL_MS = 30 * 60 * 1000;
+
+    // 这一行算不算「已经有结论」：查成功的算；永久性拒绝（not-updatable）也算；
+    // 网络类失败、not-found 不算 —— 那些下次还得重查。
+    function isSettledRow(row) {
+      if (!row || row.status !== "ready") return false;
+      const list = row.list;
+      if (!list) return false;
+      return list.status === "listed" || list.problem === "not-updatable";
+    }
 
     function readCache() {
       try {
@@ -235,7 +253,7 @@ window.__ModuleLoader__.load({
           }
         });
         window.localStorage.setItem(CACHE_KEY, JSON.stringify({
-          at: at || Date.now(),
+          at: at || 0,
           bundles: bundles || [],
           rows: keep
         }));
@@ -270,6 +288,7 @@ window.__ModuleLoader__.load({
       const [query, setQuery] = React.useState(listContext.query);
       const btnRefs = React.useRef({});
       const restoreRef = React.useRef(false);
+      const forceRef = React.useRef(false);
 
       React.useEffect(() => {
         // 回到列表时作废上一次「跳到底部」的重试，否则它会把恢复好的位置又推到底。
@@ -337,10 +356,24 @@ window.__ModuleLoader__.load({
           const r = rowsRef.current[name];
           return (r && r.status === "ready" && r.at) ? r.at : 0;
         };
-        const queue = state.bundles
-          .filter((b) => b && b.installed && b.name && canCheckUpdates(b))
+        const now = Date.now();
+        const force = forceRef.current;
+        // 上一轮整轮跑完还在新鲜期内，就直接用缓存；点「刷新」时 force 为 true，全部重查。
+        const snapshotFresh = checkedAtRef.current > 0 && (now - checkedAtRef.current) < CACHE_TTL_MS;
+        const checkable = state.bundles
+          .filter((b) => b && b.installed && b.name && canCheckUpdates(b));
+        const queue = (force || !snapshotFresh ? checkable : checkable.filter((b) => {
+          // 上一轮没查到结果的（网络类失败、没查过的）不管整轮多新鲜，都得重查。
+          return !isSettledRow(rowsRef.current[b.name]);
+        }))
           .slice()
           .sort((a, b) => age(a.name) - age(b.name));
+        if (queue.length === 0) {
+          // 全都还在新鲜期内：直接用缓存，不重跑整轮，「检查于」也不动。
+          forceRef.current = false;
+          setRefreshing(false);
+          return undefined;
+        }
         let localRows = rowsRef.current;
         const markLoading = (name) => {
           if (localRows[name] && localRows[name].status === "ready") return;
@@ -383,10 +416,10 @@ window.__ModuleLoader__.load({
           }
         };
         let sinceFlush = 0;
-        let successful = 0;
+        let answered = 0;
         const commit = (name, next) => {
           localRows = Object.assign({}, localRows, { [name]: next });
-          if (next && next.status === "ready" && next.list && next.list.status === "listed") successful += 1;
+          if (isSettledRow(next)) answered += 1;
           setRows(localRows);
           sinceFlush += 1;
           if (sinceFlush >= 10) {
@@ -422,7 +455,11 @@ window.__ModuleLoader__.load({
           for (let i = 0; i < lanes; i += 1) workers.push(worker());
           await Promise.all(workers);
           if (cancelled) return;
-          if (successful > 0) {
+          // 这一轮把所有可查的包都过了一遍就算一次完整检查，推进「检查于」（也就是新鲜期的起点）；
+          // 只重查失败包的补查不算，不推进。个别包查失败不影响推进 ——
+          // 失败行会在下次进来时单独重查，卡住整轮的话缓存就永远过期了。
+          const coveredAll = queue.length === checkable.length;
+          if (answered > 0 && coveredAll) {
             const at = Date.now();
             checkedAtRef.current = at;
             writeCache(state.bundles, localRows, at);
@@ -431,6 +468,7 @@ window.__ModuleLoader__.load({
             writeCache(state.bundles, localRows, checkedAtRef.current);
           }
           setRefreshing(false);
+          forceRef.current = false;
         })();
         return () => { cancelled = true; round.abort(); };
       }, [state.status, state.bundles, pmState]);
@@ -498,7 +536,7 @@ window.__ModuleLoader__.load({
             ? h("span", { style: { opacity: 0.5, fontSize: "11px", marginLeft: "6px" } }, "刷新中…")
             : null,
           h("span", { style: { flex: "1 1 auto" } }),
-          h("button", { style: S.btn, onClick: () => setNonce(nonce + 1), disabled: state.status === "loading" }, "刷新")
+          h("button", { style: S.btn, onClick: () => { forceRef.current = true; setNonce(nonce + 1); }, disabled: state.status === "loading" }, "刷新")
         ),
         h("div", { style: S.bar },
           h("input", {
