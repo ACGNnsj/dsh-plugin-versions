@@ -518,6 +518,9 @@ window.__ModuleLoader__.load({
         return slot.status === "ready" && (pr === "network" || pr === "not-found" || pr === "unknown");
       };
       const installed = state.bundles.filter((b) => b && b.installed === true);
+      // 本插件自己的已装版本：listBundles 里带它自己的那一行，用它替换掉写死的旧标签。
+      const selfBundle = state.bundles.find((b) => b && b.name === "dsh-plugin-versions");
+      const selfVersion = selfBundle && selfBundle.version ? String(selfBundle.version) : "";
       const checked = installed.filter((b) => rows[b.name] && rows[b.name].status === "ready" && rows[b.name].list && rows[b.name].list.status === "listed");
       const newer = checked.filter((b) => (rows[b.name].list.versions || []).some((v) => isNewer(v && v.version, b.version))).length;
       const failed = installed.filter((b) => isFailedSlot(rows[b.name])).length;
@@ -528,7 +531,7 @@ window.__ModuleLoader__.load({
         ((newer > 0 ? newer + " 个更高发布版" : (pending > 0 ? "正在检查…" : (checked.length === 0 ? "没有可查的第三方包" : (failed > 0 ? "部分检查失败" : "所查源未发现更高版本")))) + (failed > 0 ? " · " + failed + " 个检查失败" : "") + " · 共 " + installed.length + " 个已安装");
       const header = h("div", { style: { display: "flex", flexDirection: "column", gap: "6px" } },
         h("div", { style: S.bar },
-          h("span", { style: { opacity: 0.45, fontSize: "11px" } }, "版本一览 v20"),
+          h("span", { style: { opacity: 0.45, fontSize: "11px" } }, "版本一览" + (selfVersion ? " v" + selfVersion : "")),
           h("span", { style: S.muted }, summary),
           h("span", { style: { opacity: 0.5, fontSize: "11px", marginLeft: "8px" } },
             checkedAt ? ("检查于 " + clockText(checkedAt)) : ""),
