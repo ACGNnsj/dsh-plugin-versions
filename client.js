@@ -167,6 +167,32 @@ window.__ModuleLoader__.load({
       return out;
     }
 
+    // 行状态文案（徽章文本唯一数据源）：渲染与搜索共用，禁止两处各写一份口径。
+    function statusTextOf(b, slot) {
+      if (isFailedSlot(slot)) return "检查失败";
+      const listed = listedOf(slot);
+      const newest = listed ? newestNewer(listed, b.version) : null;
+      if (newest) {
+        const shortTags = flagKinds(newest).map((k) => (k === "prerelease" ? "预发布" : k === "deprecated" ? "已弃用" : k === "notBundle" ? "非组合包" : "不兼容"));
+        return "更高发布版 " + newest.version + (shortTags.length ? " " + shortTags.join(" ") : "");
+      }
+      if (b.official === true) return "随 DSH 更新";
+      if (updateKind(b) === "git") return "从 Git 安装";
+      if (updateKind(b) !== "registry") return "无官方版本区块";
+      if (!slot || slot.status === "loading") return slot ? "检查中…" : "排队等待…";
+      if (listed) return "所查源未发现更高版本";
+      const pr = slot.list && slot.list.problem;
+      return pr === "not-updatable" ? "无可查版本" : "无法查询";
+    }
+
+    // 搜索口径（spec §7 状态词搜索）：包名子串或状态文案子串，大小写不敏感；空词全过。
+    function matchesQuery(b, slot, q) {
+      const needle = String(q || "").trim().toLowerCase();
+      if (!needle) return true;
+      if (String(b.name || "").toLowerCase().includes(needle)) return true;
+      return statusTextOf(b, slot).toLowerCase().includes(needle);
+    }
+
     // ---- 口径纯函数结束 ----
 
     class TabBoundary extends React.Component {
@@ -674,12 +700,12 @@ window.__ModuleLoader__.load({
         h("div", { style: S.bar },
           h("input", {
             value: query,
-            placeholder: "搜索包名…",
-            "aria-label": "搜索包名",
+            placeholder: "搜索包名或状态（如失败）…",
+            "aria-label": "搜索包名或状态",
             onChange: (e) => { listContext.query = e.target.value; setQuery(e.target.value); },
             style: { font: "inherit", color: "inherit", background: "transparent", border: "1px solid var(--dsw-alias-border-l4, rgba(128,128,128,0.35))", borderRadius: "var(--dsw-radius-sm, 6px)", padding: "2px 8px", minWidth: "180px" }
           }),
-          q ? h("span", { style: S.muted }, "命中 " + installed.filter((b) => String(b.name || "").toLowerCase().includes(q)).length + " / " + installed.length) : null,
+          q ? h("span", { style: S.muted }, "命中 " + installed.filter((b) => matchesQuery(b, rows[b.name] || null, q)).length + " / " + installed.length) : null,
           h("button", { style: Object.assign({}, S.chip, chip === "all" ? S.chipOn : {}), "aria-pressed": chip === "all" ? "true" : "false", onClick: (e) => { if (e && e.stopPropagation) e.stopPropagation(); setChip("all"); } }, "全部 " + (gc.newer + gc.failed + gc.pending + gc.rest)),
           h("button", { style: Object.assign({}, S.chip, chip === "newer" ? S.chipOn : {}), "aria-pressed": chip === "newer" ? "true" : "false", onClick: (e) => { if (e && e.stopPropagation) e.stopPropagation(); setChip("newer"); } }, "可更新 " + gc.newer),
           h("button", { style: Object.assign({}, S.chip, chip === "failed" ? S.chipOn : {}), "aria-pressed": chip === "failed" ? "true" : "false", onClick: (e) => { if (e && e.stopPropagation) e.stopPropagation(); setChip("failed"); } }, "检查失败 " + gc.failed),
@@ -709,14 +735,13 @@ window.__ModuleLoader__.load({
         const newest = listed ? newestNewer(listed, b.version) : null;
         let latestCell = "—";
         let latestTitle = "";
-        let statusText = "";
+        let statusText = statusTextOf(b, slot);
         let tone = null;
         let second = null;  // 第二行（spec §2.3）：原因就地可见，禁 title-only
         if (isFailedSlot(slot)) {
           const short = failedShortLabel(slot);
           const errText = slot.status === "error" ? String(slot.error || "未知错误") : String((slot.list && slot.list.reason) || "未知错误");
           latestCell = "—";
-          statusText = "检查失败";
           latestTitle = short + "：" + errText;
           tone = S.err;
           second = short + " · " + errText.slice(0, 300);
@@ -725,36 +750,27 @@ window.__ModuleLoader__.load({
           tone = S.upd;
           const kinds = flagKinds(newest);
           const notes = flagNotes(newest);
-          const shortTags = kinds.map((k) => (k === "prerelease" ? "预发布" : k === "deprecated" ? "已弃用" : k === "notBundle" ? "非组合包" : "不兼容"));
-          statusText = "更高发布版 " + newest.version + (shortTags.length ? " " + shortTags.join(" ") : "");
           const src = "作答源：" + (listed.registry || "pnpm 配置源") + (listed.omitted ? " · 列表被截断，未完整列出" : "");
           latestTitle = src + (notes.length ? " · " + notes.join(" · ") : "");
           second = src + (notes.length ? " · " + notes.join(" · ") : "");
         } else if (b.official === true) {
-          statusText = "随 DSH 更新";
           latestTitle = "随 DSH 更新";
           second = "随 DSH 更新";
         } else if (updateKind(b) === "git") {
-          statusText = "从 Git 安装";
           latestTitle = "从 Git 提交安装的包，官方版本列表不可查";
           second = "从 Git 提交安装的包，官方版本列表不可查";
         } else if (updateKind(b) !== "registry") {
-          statusText = "无官方版本区块";
           latestTitle = "这个包不是从 registry 安装的，官方不给版本区块";
           second = "这个包不是从 registry 安装的，官方不给版本区块";
         } else if (!slot || slot.status === "loading") {
-          statusText = slot ? "检查中…" : "排队等待…";
           latestCell = "…";
           latestTitle = statusText;
           second = null;
         } else if (listed) {
-          statusText = "所查源未发现更高版本";
           const src = "作答源：" + (listed.registry || "pnpm 配置源") + (listed.omitted ? " · 列表被截断，未完整列出" : "");
           latestTitle = src;
           second = src;
         } else {
-          const pr = slot.list && slot.list.problem;
-          statusText = pr === "not-updatable" ? "无可查版本" : "无法查询";
           latestTitle = (slot.list && slot.list.reason) || "";
           second = (slot.list && slot.list.reason) ? String(slot.list.reason).slice(0, 300) : null;
         }
@@ -788,14 +804,14 @@ window.__ModuleLoader__.load({
         if (!chipAllows(chip, def.key)) continue;
         const members = ordered
           .filter((b) => groupKeyOf(b, rows[b.name] || null) === def.key)
-          .filter((b) => !q || String(b.name || "").toLowerCase().includes(q))
+          .filter((b) => matchesQuery(b, rows[b.name] || null, q))
           .sort((a, b) => String(a.name).localeCompare(String(b.name)));
         if (members.length === 0) continue;
         groups.push(h("div", { key: "head-" + def.key, style: Object.assign({}, S.row, S.head) },
           h("span", { style: { gridColumn: "1 / -1" } }, def.label + " · " + members.length)));
         members.forEach((m) => { groups.push(rowNode(m)); });
       }
-      const visibleCount = installed.filter((b) => chipAllows(chip, groupKeyOf(b, rows[b.name] || null)) && (!q || String(b.name || "").toLowerCase().includes(q))).length;
+      const visibleCount = installed.filter((b) => chipAllows(chip, groupKeyOf(b, rows[b.name] || null)) && matchesQuery(b, rows[b.name] || null, q)).length;
       const emptyHint = (visibleCount === 0)
         ? h("div", { style: Object.assign({}, S.row, S.muted) }, chip === "all" && q ? "没有匹配的组合包，清空搜索恢复全表。" : "该筛选下暂无组合包。")
         : null;
