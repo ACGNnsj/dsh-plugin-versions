@@ -8,16 +8,18 @@ window.__ModuleLoader__.load({
     const S = {
       root: { display: "flex", flexDirection: "column", gap: "10px", padding: "4px 2px", fontSize: "13px", lineHeight: 1.5, color: "inherit" },
       bar: { display: "flex", alignItems: "center", gap: "8px" },
-      muted: { opacity: 0.62 },
-      table: { display: "flex", flexDirection: "column", border: "1px solid rgba(128,128,128,0.22)", borderRadius: "8px", overflow: "hidden" },
-      row: { display: "grid", gridTemplateColumns: "minmax(180px,1.6fr) 110px 120px minmax(110px,1fr)", gap: "8px", padding: "9px 12px", borderTop: "1px solid rgba(128,128,128,0.16)", alignItems: "center" },
-      head: { fontWeight: 600, background: "rgba(128,128,128,0.07)", borderTop: "none" },
-      name: { fontWeight: 600, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" },
+      muted: { color: "var(--dsw-alias-label-secondary, rgba(128,128,128,0.62))" },
+      table: { display: "flex", flexDirection: "column", border: "1px solid var(--dsw-alias-border-l3, rgba(128,128,128,0.22))", borderRadius: "var(--dsw-radius-sm, 8px)", overflow: "hidden" },
+      row: { display: "grid", gridTemplateColumns: "minmax(180px,1.6fr) 110px 120px minmax(110px,1fr)", gap: "8px", padding: "9px 12px", borderTop: "1px solid var(--dsw-alias-border-l2, rgba(128,128,128,0.16))", alignItems: "center" },
+      head: { fontWeight: 600, background: "var(--dsw-alias-card-fill, rgba(128,128,128,0.07))", borderTop: "none" },
+      name: { fontWeight: 600, whiteSpace: "normal", overflowWrap: "anywhere" },
       badge: { display: "inline-block", padding: "1px 7px", borderRadius: "999px", fontSize: "12px", border: "1px solid currentColor" },
-      upd: { color: "#2f9e63" },
-      btn: { font: "inherit", color: "inherit", background: "transparent", border: "1px solid rgba(128,128,128,0.35)", borderRadius: "6px", padding: "2px 9px", cursor: "pointer" },
-      err: { color: "#d9534f" },
+      upd: { color: "var(--dsw-alias-state-success-primary, #2f9e63)" },
+      btn: { font: "inherit", color: "inherit", background: "transparent", border: "1px solid var(--dsw-alias-border-l4, rgba(128,128,128,0.35))", borderRadius: "var(--dsw-radius-sm, 6px)", padding: "2px 9px", cursor: "pointer" },
+      err: { color: "var(--dsw-alias-state-error-primary, #d9534f)" },
       click: { cursor: "pointer" }
+      ,chip: { font: "inherit", color: "inherit", background: "transparent", border: "1px solid var(--dsw-alias-border-l4, rgba(128,128,128,0.35))", borderRadius: "999px", padding: "2px 10px", cursor: "pointer", fontSize: "12px" }
+      ,chipOn: { background: "var(--dsw-alias-interactive-bg-hover, rgba(128,128,128,0.16))", fontWeight: 600 }
     };
 
     // 新版 Host 把「能否更新」从布尔 updatable 改成了 update: "registry" | "git"，
@@ -33,6 +35,140 @@ window.__ModuleLoader__.load({
       return updateKind(b) === "registry" && b.official !== true;
     }
 
+    // ---- UI/UX P0 口径纯函数（spec .scratch/plugin-versions-uiux/spec.md §1-§3）----
+    // 渲染只消费这些函数，不在渲染层重写口径；离线探针直接驱动这些函数断言。
+    function isFailedSlot(slot) {
+      if (!slot) return false;
+      if (slot.status === "error") return true;
+      const pr = slot.list && slot.list.problem;
+      return slot.status === "ready" && (pr === "network" || pr === "not-found" || pr === "unknown");
+    }
+
+    function isSettledSlot(slot) {
+      if (!slot || slot.status !== "ready" || !slot.list) return false;
+      return slot.list.status === "listed" || slot.list.problem === "not-updatable";
+    }
+
+    function listedOf(slot) {
+      return slot && slot.status === "ready" && slot.list && slot.list.status === "listed" ? slot.list : null;
+    }
+
+    // 标记谓词：最高新版的四类标记，与行内短标签同源（spec §3.2）。
+    function flagKinds(v) {
+      if (!v) return [];
+      const out = [];
+      if (v.prerelease || /-/.test(String(v.version || ""))) out.push("prerelease");
+      if (v.deprecated) out.push("deprecated");
+      if (v.bundle === false) out.push("notBundle");
+      if (v.incompatible) out.push("incompatible");
+      return out;
+    }
+
+    function newestNewer(list, installedVersion) {
+      if (!list || !Array.isArray(list.versions)) return null;
+      const newer = list.versions.filter((v) => v && isNewer(v.version, installedVersion));
+      return newer.length > 0 ? newer[0] : null;
+    }
+
+    // 计数公式（spec §1.2）：T/M/C/F/P/N/K 五数并列，不互盖。
+    function computeCounts(installed, rows) {
+      let T = 0, M = 0, C = 0, F = 0, P = 0, N = 0, K = 0;
+      for (let i = 0; i < installed.length; i += 1) {
+        const b = installed[i];
+        T += 1;
+        const slot = rows[b.name] || null;
+        if (!canCheckUpdates(b)) continue;
+        M += 1;
+        if (isFailedSlot(slot)) {
+          F += 1;
+          continue;
+        }
+        if (isSettledSlot(slot)) {
+          C += 1;
+          const listed = listedOf(slot);
+          const newest = listed ? newestNewer(listed, b.version) : null;
+          if (newest) {
+            N += 1;
+            if (flagKinds(newest).length > 0) K += 1;
+          }
+        } else {
+          P += 1;
+        }
+      }
+      return { T: T, M: M, C: C, F: F, P: P, N: N, K: K };
+    }
+
+    // 汇总文案（spec §1.1/§1.3）：五项并列；M=0 只显「没有可查的第三方包」一句。
+    function summaryText(counts) {
+      if (!counts || counts.M === 0) return "没有可查的第三方包";
+      let text = counts.N + " 个更高发布版";
+      if (counts.K > 0) text += "（含 " + counts.K + " 个预发布/弃用/不兼容）";
+      text += " · " + counts.F + " 个检查失败";
+      text += " · 已查 " + counts.C + "/" + counts.M;
+      text += " · 检查中 " + counts.P;
+      text += " · 共 " + counts.T + " 个已安装";
+      return text;
+    }
+
+    // 分组键（spec §2.1）：四组固定顺序，空组不渲染。
+    const GROUP_DEFS = [
+      { key: "newer", label: "有更高发布版" },
+      { key: "failed", label: "检查失败" },
+      { key: "pending", label: "检查中 · 排队" },
+      { key: "rest", label: "其余" }
+    ];
+
+    function groupKeyOf(b, slot) {
+      if (isFailedSlot(slot)) return "failed";
+      const listed = listedOf(slot);
+      if (listed && newestNewer(listed, b.version)) return "newer";
+      if (canCheckUpdates(b) && !isSettledSlot(slot)) return "pending";
+      return "rest";
+    }
+
+    // 失败短标签映射（spec §3.3）。
+    function failedShortLabel(slot) {
+      if (!slot) return "";
+      if (slot.status === "error") return "查询出错";
+      const pr = slot.list && slot.list.problem;
+      if (pr === "network") return "网络超时";
+      if (pr === "not-found") return "源上未找到";
+      if (pr === "unknown") return "源返回异常";
+      return "无法查询";
+    }
+
+    // 标记完整说明（spec §3.2）：与短标签同源、同一数据源不得分叉。
+    function flagNotes(v) {
+      const out = [];
+      const kinds = flagKinds(v);
+      for (let i = 0; i < kinds.length; i += 1) {
+        const k = kinds[i];
+        if (k === "prerelease") out.push("预发布版本");
+        else if (k === "deprecated") out.push("已弃用" + (typeof v.deprecated === "string" ? "：" + v.deprecated : ""));
+        else if (k === "notBundle") out.push("新版不是组合包，装上后不在组合包列表出现");
+        else if (k === "incompatible") out.push("宿主判不兼容" + (v.requires || v.requiredRange ? "，需要 " + (v.requires || v.requiredRange) : ""));
+      }
+      return out;
+    }
+    // 筛选芯片过滤（spec §2.2）：all 全过；newer 只留组1；failed 只留组2；rest 留组3+4。
+    function chipAllows(chip, key) {
+      if (chip === "newer") return key === "newer";
+      if (chip === "failed") return key === "failed";
+      if (chip === "rest") return key === "pending" || key === "rest";
+      return true;
+    }
+
+    function groupCounts(installed, rows) {
+      const out = { newer: 0, failed: 0, pending: 0, rest: 0 };
+      for (let i = 0; i < installed.length; i += 1) {
+        const b = installed[i];
+        out[groupKeyOf(b, rows[b.name] || null)] += 1;
+      }
+      return out;
+    }
+
+    // ---- 口径纯函数结束 ----
+
     class TabBoundary extends React.Component {
       constructor(props) {
         super(props);
@@ -43,7 +179,7 @@ window.__ModuleLoader__.load({
       }
       render() {
         if (this.state.err) {
-          return h("div", { style: { color: "#d9534f", whiteSpace: "pre-wrap", fontSize: "12px" } }, "渲染失败：" + String((this.state.err && this.state.err.stack) || this.state.err));
+          return h("div", { style: { color: "var(--dsw-alias-state-error-primary, #d9534f)", whiteSpace: "pre-wrap", fontSize: "12px" } }, "渲染失败：" + String((this.state.err && this.state.err.stack) || this.state.err));
         }
         return this.props.children;
       }
@@ -286,6 +422,7 @@ window.__ModuleLoader__.load({
       const [nonce, setNonce] = React.useState(0);
       const [pmState, setPmState] = React.useState(null);
       const [query, setQuery] = React.useState(listContext.query);
+      const [chip, setChip] = React.useState("all");
       const btnRefs = React.useRef({});
       const restoreRef = React.useRef(false);
       const forceRef = React.useRef(false);
@@ -511,32 +648,25 @@ window.__ModuleLoader__.load({
         return () => { if (timer) clearTimeout(timer); };
       }, [state.status]);
 
-      const isFailedSlot = (slot) => {
-        if (!slot) return false;
-        if (slot.status === "error") return true;
-        const pr = slot.list && slot.list.problem;
-        return slot.status === "ready" && (pr === "network" || pr === "not-found" || pr === "unknown");
-      };
       const installed = state.bundles.filter((b) => b && b.installed === true);
       // 本插件自己的已装版本：listBundles 里带它自己的那一行，用它替换掉写死的旧标签。
       const selfBundle = state.bundles.find((b) => b && b.name === "dsh-plugin-versions");
       const selfVersion = selfBundle && selfBundle.version ? String(selfBundle.version) : "";
-      const checked = installed.filter((b) => rows[b.name] && rows[b.name].status === "ready" && rows[b.name].list && rows[b.name].list.status === "listed");
-      const newer = checked.filter((b) => (rows[b.name].list.versions || []).some((v) => isNewer(v && v.version, b.version))).length;
-      const failed = installed.filter((b) => isFailedSlot(rows[b.name])).length;
-      const pending = installed.filter((b) => canCheckUpdates(b) && (!rows[b.name] || rows[b.name].status === "loading")).length;
+      const counts = computeCounts(installed, rows);
       const q = query.trim().toLowerCase();
       const summary = state.status === "loading" ? "正在读取已安装组合包…" :
         state.status === "error" ? "读取失败" :
-        ((newer > 0 ? newer + " 个更高发布版" : (pending > 0 ? "正在检查…" : (checked.length === 0 ? "没有可查的第三方包" : (failed > 0 ? "部分检查失败" : "所查源未发现更高版本")))) + (failed > 0 ? " · " + failed + " 个检查失败" : "") + " · 共 " + installed.length + " 个已安装");
-      const header = h("div", { style: { display: "flex", flexDirection: "column", gap: "6px" } },
+        summaryText(counts);
+      const gc = groupCounts(installed, rows);
+
+      const header = h("div", { "aria-live": "polite", style: { display: "flex", flexDirection: "column", gap: "6px", position: "sticky", top: 0, zIndex: 1, background: "var(--dsw-alias-bg-layer-2, rgba(128,128,128,0.07))", padding: "4px 0" } },
         h("div", { style: S.bar },
-          h("span", { style: { opacity: 0.45, fontSize: "11px" } }, "版本一览" + (selfVersion ? " v" + selfVersion : "")),
+          h("span", { style: { color: "var(--dsw-alias-label-caption, rgba(128,128,128,0.45))", fontSize: "11px" } }, "版本一览" + (selfVersion ? " v" + selfVersion : "")),
           h("span", { style: S.muted }, summary),
-          h("span", { style: { opacity: 0.5, fontSize: "11px", marginLeft: "8px" } },
+          h("span", { style: { color: "var(--dsw-alias-label-caption, rgba(128,128,128,0.5))", fontSize: "11px", marginLeft: "8px" } },
             checkedAt ? ("检查于 " + clockText(checkedAt)) : ""),
           refreshing && state.status !== "loading"
-            ? h("span", { style: { opacity: 0.5, fontSize: "11px", marginLeft: "6px" } }, "刷新中…")
+            ? h("span", { style: { color: "var(--dsw-alias-label-caption, rgba(128,128,128,0.5))", fontSize: "11px", marginLeft: "6px" } }, "刷新中…")
             : null,
           h("span", { style: { flex: "1 1 auto" } }),
           h("button", { style: S.btn, onClick: () => { forceRef.current = true; setNonce(nonce + 1); }, disabled: state.status === "loading" }, "刷新")
@@ -547,9 +677,13 @@ window.__ModuleLoader__.load({
             placeholder: "搜索包名…",
             "aria-label": "搜索包名",
             onChange: (e) => { listContext.query = e.target.value; setQuery(e.target.value); },
-            style: { font: "inherit", color: "inherit", background: "transparent", border: "1px solid rgba(128,128,128,0.35)", borderRadius: "6px", padding: "2px 8px", minWidth: "180px" }
+            style: { font: "inherit", color: "inherit", background: "transparent", border: "1px solid var(--dsw-alias-border-l4, rgba(128,128,128,0.35))", borderRadius: "var(--dsw-radius-sm, 6px)", padding: "2px 8px", minWidth: "180px" }
           }),
-          q ? h("span", { style: S.muted }, "命中 " + installed.filter((b) => String(b.name || "").toLowerCase().includes(q)).length + " / " + installed.length) : null
+          q ? h("span", { style: S.muted }, "命中 " + installed.filter((b) => String(b.name || "").toLowerCase().includes(q)).length + " / " + installed.length) : null,
+          h("button", { style: Object.assign({}, S.chip, chip === "all" ? S.chipOn : {}), "aria-pressed": chip === "all" ? "true" : "false", onClick: (e) => { if (e && e.stopPropagation) e.stopPropagation(); setChip("all"); } }, "全部 " + (gc.newer + gc.failed + gc.pending + gc.rest)),
+          h("button", { style: Object.assign({}, S.chip, chip === "newer" ? S.chipOn : {}), "aria-pressed": chip === "newer" ? "true" : "false", onClick: (e) => { if (e && e.stopPropagation) e.stopPropagation(); setChip("newer"); } }, "可更新 " + gc.newer),
+          h("button", { style: Object.assign({}, S.chip, chip === "failed" ? S.chipOn : {}), "aria-pressed": chip === "failed" ? "true" : "false", onClick: (e) => { if (e && e.stopPropagation) e.stopPropagation(); setChip("failed"); } }, "检查失败 " + gc.failed),
+          h("button", { style: Object.assign({}, S.chip, chip === "rest" ? S.chipOn : {}), "aria-pressed": chip === "rest" ? "true" : "false", onClick: (e) => { if (e && e.stopPropagation) e.stopPropagation(); setChip("rest"); } }, "其余 " + (gc.pending + gc.rest))
         )
       );
 
@@ -566,70 +700,63 @@ window.__ModuleLoader__.load({
       const head = h("div", { style: Object.assign({}, S.row, S.head) },
         h("span", null, "组合包"), h("span", null, "当前版本"), h("span", null, "最新版本"), h("span", null, "状态"));
 
-      const ordered = installed.slice().sort((a, b) => {
-        const ua = rows[a.name] && rows[a.name].list && (rows[a.name].list.versions || []).some((v) => isNewer(v && v.version, a.version));
-        const ub = rows[b.name] && rows[b.name].list && (rows[b.name].list.versions || []).some((v) => isNewer(v && v.version, b.version));
-        if (ua === ub) return String(a.name).localeCompare(String(b.name));
-        return ua ? -1 : 1;
-      });
-      const visible = q ? ordered.filter((b) => String(b.name || "").toLowerCase().includes(q)) : ordered;
-      const list = visible.map((b) => {
+      const ordered = installed;  // spec §2.1：组内按名排（localeCompare），组序固定，不再单独置顶
+      const rowNode = (b) => {
         const slot = rows[b.name] || null;
         const canCheck = canCheckUpdates(b);
         const canOpen = typeof openPackage === "function" && canCheck;
-        const listed = slot && slot.status === "ready" && slot.list && slot.list.status === "listed" ? slot.list : null;
-        const newerVersions = listed && Array.isArray(listed.versions)
-          ? listed.versions.filter((v) => v && isNewer(v.version, b.version))
-          : [];
-        const newest = newerVersions.length > 0 ? newerVersions[0] : null;
+        const listed = listedOf(slot);
+        const newest = listed ? newestNewer(listed, b.version) : null;
         let latestCell = "—";
         let latestTitle = "";
         let statusText = "";
         let tone = null;
-        if (b.official === true) {
+        let second = null;  // 第二行（spec §2.3）：原因就地可见，禁 title-only
+        if (isFailedSlot(slot)) {
+          const short = failedShortLabel(slot);
+          const errText = slot.status === "error" ? String(slot.error || "未知错误") : String((slot.list && slot.list.reason) || "未知错误");
+          latestCell = "—";
+          statusText = "检查失败";
+          latestTitle = short + "：" + errText;
+          tone = S.err;
+          second = short + " · " + errText.slice(0, 300);
+        } else if (newest) {
+          latestCell = newest.version;
+          tone = S.upd;
+          const kinds = flagKinds(newest);
+          const notes = flagNotes(newest);
+          const shortTags = kinds.map((k) => (k === "prerelease" ? "预发布" : k === "deprecated" ? "已弃用" : k === "notBundle" ? "非组合包" : "不兼容"));
+          statusText = "更高发布版 " + newest.version + (shortTags.length ? " " + shortTags.join(" ") : "");
+          const src = "作答源：" + (listed.registry || "pnpm 配置源") + (listed.omitted ? " · 列表被截断，未完整列出" : "");
+          latestTitle = src + (notes.length ? " · " + notes.join(" · ") : "");
+          second = src + (notes.length ? " · " + notes.join(" · ") : "");
+        } else if (b.official === true) {
           statusText = "随 DSH 更新";
+          latestTitle = "随 DSH 更新";
+          second = "随 DSH 更新";
         } else if (updateKind(b) === "git") {
           statusText = "从 Git 安装";
           latestTitle = "从 Git 提交安装的包，官方版本列表不可查";
+          second = "从 Git 提交安装的包，官方版本列表不可查";
         } else if (updateKind(b) !== "registry") {
           statusText = "无官方版本区块";
           latestTitle = "这个包不是从 registry 安装的，官方不给版本区块";
-        } else if (!slot) {
-          statusText = "排队等待…";
+          second = "这个包不是从 registry 安装的，官方不给版本区块";
+        } else if (!slot || slot.status === "loading") {
+          statusText = slot ? "检查中…" : "排队等待…";
           latestCell = "…";
-        } else if (slot.status === "loading") {
-          statusText = "检查中…";
-          latestCell = "…";
-        } else if (slot.status === "error") {
-          statusText = "检查失败";
-          latestCell = String(slot.error || "未知错误").slice(0, 34);
-          latestTitle = String(slot.error || "未知错误");
-          tone = S.err;
-        } else if (!listed) {
-          const pr = slot.list && slot.list.problem;
-          if (pr === "network" || pr === "not-found" || pr === "unknown") {
-            statusText = "检查失败";
-            latestCell = String((slot.list && slot.list.reason) || "未知错误").slice(0, 34);
-            latestTitle = String((slot.list && slot.list.reason) || "");
-            tone = S.err;
-          } else {
-            statusText = pr === "not-updatable" ? "无可查版本" : "无法查询";
-            latestTitle = (slot.list && slot.list.reason) || "";
-          }
-        } else if (newest) {
-          statusText = "更高发布版 " + newest.version;
-          latestCell = newest.version;
-          tone = S.upd;
-          const flags = [];
-          if (newest.prerelease || /-/.test(String(newest.version || ""))) flags.push("预发布");
-          if (newest.deprecated) flags.push("弃用" + (typeof newest.deprecated === "string" ? "：" + newest.deprecated : ""));
-          if (newest.bundle === false) flags.push("非组合包");
-          if (newest.incompatible) flags.push("宿主判不兼容" + (newest.requires || newest.requiredRange ? "，需要 " + (newest.requires || newest.requiredRange) : ""));
-          const src = "作答源：" + (listed.registry || "pnpm 配置源") + (listed.omitted ? " · 列表被截断，未完整列出" : "");
-          latestTitle = src + (flags.length ? " · " + flags.join(" · ") : "");
-        } else {
+          latestTitle = statusText;
+          second = null;
+        } else if (listed) {
           statusText = "所查源未发现更高版本";
-          latestTitle = "作答源：" + (listed.registry || "pnpm 配置源") + (listed.omitted ? " · 列表被截断，未完整列出" : "");
+          const src = "作答源：" + (listed.registry || "pnpm 配置源") + (listed.omitted ? " · 列表被截断，未完整列出" : "");
+          latestTitle = src;
+          second = src;
+        } else {
+          const pr = slot.list && slot.list.problem;
+          statusText = pr === "not-updatable" ? "无可查版本" : "无法查询";
+          latestTitle = (slot.list && slot.list.reason) || "";
+          second = (slot.list && slot.list.reason) ? String(slot.list.reason).slice(0, 300) : null;
         }
         const badge = Object.assign({}, S.badge, tone || {});
         const nameNode = canOpen
@@ -641,32 +768,41 @@ window.__ModuleLoader__.load({
               style: Object.assign({}, S.name, { font: "inherit", color: "inherit", background: "transparent", border: "none", padding: 0, cursor: "pointer", textAlign: "left" })
             }, b.name)
           : h("span", { style: S.name }, b.name);
+        const cells = [
+          nameNode,
+          h("span", null, b.version || "—"),
+          h("span", { title: latestTitle || undefined }, latestCell),
+          h("span", null, h("span", { style: badge }, statusText))
+        ];
+        if (second) cells.push(h("span", { style: { gridColumn: "1 / -1", color: "var(--dsw-alias-label-tertiary, rgba(128,128,128,0.65))", fontSize: "11px" } }, second));
         return h("div", {
           key: b.name,
           style: Object.assign({}, S.row, canOpen ? S.click : {}),
           title: (b.description || b.name) + (latestTitle ? " · " + latestTitle : ""),
           onClick: canOpen ? () => { rememberListContext(b.name); openPackage(b.name); scrollPluginPageToBottom(); } : undefined
-        },
-          nameNode,
-          h("span", null, b.version || "—"),
-          h("span", { title: latestTitle || undefined }, latestCell),
-          h("span", null, h("span", { style: badge }, statusText))
-        );
-      });
-
-      const firstErr = installed.map((b) => {
-        const r = rows[b.name];
-        if (!r || !isFailedSlot(r)) return null;
-        return r.status === "error" ? (r.error || "未知错误") : ((r.list && r.list.reason) || "未知错误");
-      }).filter(Boolean)[0];
-      const emptyHint = (q && visible.length === 0)
-        ? h("div", { style: Object.assign({}, S.row, S.muted) }, "没有匹配的组合包，清空搜索恢复全表。")
+        }, cells);
+      };
+      const groups = [];
+      for (let gi = 0; gi < GROUP_DEFS.length; gi += 1) {
+        const def = GROUP_DEFS[gi];
+        if (!chipAllows(chip, def.key)) continue;
+        const members = ordered
+          .filter((b) => groupKeyOf(b, rows[b.name] || null) === def.key)
+          .filter((b) => !q || String(b.name || "").toLowerCase().includes(q))
+          .sort((a, b) => String(a.name).localeCompare(String(b.name)));
+        if (members.length === 0) continue;
+        groups.push(h("div", { key: "head-" + def.key, style: Object.assign({}, S.row, S.head) },
+          h("span", { style: { gridColumn: "1 / -1" } }, def.label + " · " + members.length)));
+        members.forEach((m) => { groups.push(rowNode(m)); });
+      }
+      const visibleCount = installed.filter((b) => chipAllows(chip, groupKeyOf(b, rows[b.name] || null)) && (!q || String(b.name || "").toLowerCase().includes(q))).length;
+      const emptyHint = (visibleCount === 0)
+        ? h("div", { style: Object.assign({}, S.row, S.muted) }, chip === "all" && q ? "没有匹配的组合包，清空搜索恢复全表。" : "该筛选下暂无组合包。")
         : null;
       return h("div", { style: S.root },
         header,
-        h("div", { style: S.table }, head, list, emptyHint),
-        h("div", { style: S.muted }, "点一行打开官方组合包页面；更新在官方的「版本」区块里完成。"),
-        firstErr ? h("div", { style: Object.assign({}, S.muted, { color: "#e06c75", whiteSpace: "pre-wrap" }) }, "首个错误原文：" + String(firstErr || "").slice(0, 300)) : null
+        h("div", { style: S.table }, head, groups, emptyHint),
+        h("div", { style: S.muted }, "点一行打开官方组合包页面；更新在官方的「版本」区块里完成。")
       );
     }
 
