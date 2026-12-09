@@ -10,7 +10,7 @@ window.__ModuleLoader__.load({
       bar: { display: "flex", alignItems: "center", gap: "8px" },
       muted: { color: "var(--dsw-alias-label-secondary, rgba(128,128,128,0.62))" },
       table: { display: "flex", flexDirection: "column", border: "1px solid var(--dsw-alias-border-l3, rgba(128,128,128,0.22))", borderRadius: "var(--dsw-radius-sm, 8px)", overflow: "hidden" },
-      row: { display: "grid", gridTemplateColumns: "minmax(180px,1.6fr) 110px 120px minmax(110px,1fr)", gap: "8px", padding: "9px 12px", borderTop: "1px solid var(--dsw-alias-border-l2, rgba(128,128,128,0.16))", alignItems: "center" },
+      row: { display: "grid", gridTemplateColumns: "minmax(96px,1.6fr) 64px 72px minmax(56px,1fr)", gap: "8px", padding: "9px 12px", borderTop: "1px solid var(--dsw-alias-border-l2, rgba(128,128,128,0.16))", alignItems: "center" },
       head: { fontWeight: 600, background: "var(--dsw-alias-card-fill, rgba(128,128,128,0.07))", borderTop: "none" },
       name: { fontWeight: 600, whiteSpace: "normal", overflowWrap: "anywhere" },
       badge: { display: "inline-block", padding: "1px 7px", borderRadius: "999px", fontSize: "12px", border: "1px solid currentColor" },
@@ -770,9 +770,9 @@ window.__ModuleLoader__.load({
           : h("span", { style: S.name }, b.name);
         const cells = [
           nameNode,
-          h("span", null, b.version || "—"),
-          h("span", { title: latestTitle || undefined }, latestCell),
-          h("span", null, h("span", { style: badge }, statusText))
+          h("span", { style: { minWidth: 0, overflowWrap: "anywhere" } }, b.version || "—"),
+          h("span", { style: { minWidth: 0, overflowWrap: "anywhere" }, title: latestTitle || undefined }, latestCell),
+          h("span", { style: { minWidth: 0, overflowWrap: "anywhere" } }, h("span", { style: badge }, statusText))
         ];
         if (second) cells.push(h("span", { style: { gridColumn: "1 / -1", color: "var(--dsw-alias-label-tertiary, rgba(128,128,128,0.65))", fontSize: "11px" } }, second));
         return h("div", {
