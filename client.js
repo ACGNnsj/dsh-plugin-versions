@@ -193,6 +193,64 @@ window.__ModuleLoader__.load({
       return statusTextOf(b, slot).toLowerCase().includes(needle);
     }
 
+    // 行详情（spec §7 逐行 aria-label）：最新版单元格、title、第二行原因与色调的唯一数据源；
+    // 视觉渲染（含第二行）与 button aria-label 同源，禁两处各写一份口径。
+    function rowDetailOf(b, slot) {
+      let latestCell = "—";
+      let latestTitle = "";
+      let tone = null;
+      let second = null;
+      if (isFailedSlot(slot)) {
+        const short = failedShortLabel(slot);
+        const errText = slot.status === "error" ? String(slot.error || "未知错误") : String((slot.list && slot.list.reason) || "未知错误");
+        latestTitle = short + "：" + errText;
+        tone = "err";
+        second = short + " · " + errText.slice(0, 300);
+      } else {
+        const listed = listedOf(slot);
+        const newest = listed ? newestNewer(listed, b.version) : null;
+        if (newest) {
+          latestCell = newest.version;
+          tone = "upd";
+          const notes = flagNotes(newest);
+          const src = "作答源：" + (listed.registry || "pnpm 配置源") + (listed.omitted ? " · 列表被截断，未完整列出" : "");
+          latestTitle = src + (notes.length ? " · " + notes.join(" · ") : "");
+          second = latestTitle;
+        } else if (b.official === true) {
+          latestTitle = "随 DSH 更新";
+          second = "随 DSH 更新";
+        } else if (updateKind(b) === "git") {
+          latestTitle = "从 Git 提交安装的包，官方版本列表不可查";
+          second = "从 Git 提交安装的包，官方版本列表不可查";
+        } else if (updateKind(b) !== "registry") {
+          latestTitle = "这个包不是从 registry 安装的，官方不给版本区块";
+          second = "这个包不是从 registry 安装的，官方不给版本区块";
+        } else if (!slot || slot.status === "loading") {
+          latestCell = "…";
+          latestTitle = statusTextOf(b, slot);
+        } else if (listed) {
+          const src = "作答源：" + (listed.registry || "pnpm 配置源") + (listed.omitted ? " · 列表被截断，未完整列出" : "");
+          latestTitle = src;
+          second = src;
+        } else {
+          latestTitle = (slot.list && slot.list.reason) || "";
+          second = (slot.list && slot.list.reason) ? String(slot.list.reason).slice(0, 300) : null;
+        }
+      }
+      return { latestCell: latestCell, latestTitle: latestTitle, second: second, tone: tone };
+    }
+
+    // 逐行 aria-label 全文案（spec §7）：「打开官方更新方块：包名 当前版本 最新版本 状态 [原因]」。
+    // 只挂可达 button（screen reader 可达名）；不可达 span 行不挂，单元格文本本身可读。
+    function rowAriaLabel(b, slot) {
+      const d = rowDetailOf(b, slot);
+      const status = statusTextOf(b, slot);
+      let text = "打开官方更新方块：" + b.name + " 当前 " + (b.version || "—") + " 最新 " + d.latestCell + " " + status;
+      if (d.second) text += "。原因：" + d.second;
+      else if (d.latestTitle) text += "。详情：" + d.latestTitle;
+      return text;
+    }
+
     // ---- 口径纯函数结束 ----
 
     class TabBoundary extends React.Component {
@@ -731,54 +789,18 @@ window.__ModuleLoader__.load({
         const slot = rows[b.name] || null;
         const canCheck = canCheckUpdates(b);
         const canOpen = typeof openPackage === "function" && canCheck;
-        const listed = listedOf(slot);
-        const newest = listed ? newestNewer(listed, b.version) : null;
-        let latestCell = "—";
-        let latestTitle = "";
-        let statusText = statusTextOf(b, slot);
-        let tone = null;
-        let second = null;  // 第二行（spec §2.3）：原因就地可见，禁 title-only
-        if (isFailedSlot(slot)) {
-          const short = failedShortLabel(slot);
-          const errText = slot.status === "error" ? String(slot.error || "未知错误") : String((slot.list && slot.list.reason) || "未知错误");
-          latestCell = "—";
-          latestTitle = short + "：" + errText;
-          tone = S.err;
-          second = short + " · " + errText.slice(0, 300);
-        } else if (newest) {
-          latestCell = newest.version;
-          tone = S.upd;
-          const kinds = flagKinds(newest);
-          const notes = flagNotes(newest);
-          const src = "作答源：" + (listed.registry || "pnpm 配置源") + (listed.omitted ? " · 列表被截断，未完整列出" : "");
-          latestTitle = src + (notes.length ? " · " + notes.join(" · ") : "");
-          second = src + (notes.length ? " · " + notes.join(" · ") : "");
-        } else if (b.official === true) {
-          latestTitle = "随 DSH 更新";
-          second = "随 DSH 更新";
-        } else if (updateKind(b) === "git") {
-          latestTitle = "从 Git 提交安装的包，官方版本列表不可查";
-          second = "从 Git 提交安装的包，官方版本列表不可查";
-        } else if (updateKind(b) !== "registry") {
-          latestTitle = "这个包不是从 registry 安装的，官方不给版本区块";
-          second = "这个包不是从 registry 安装的，官方不给版本区块";
-        } else if (!slot || slot.status === "loading") {
-          latestCell = "…";
-          latestTitle = statusText;
-          second = null;
-        } else if (listed) {
-          const src = "作答源：" + (listed.registry || "pnpm 配置源") + (listed.omitted ? " · 列表被截断，未完整列出" : "");
-          latestTitle = src;
-          second = src;
-        } else {
-          latestTitle = (slot.list && slot.list.reason) || "";
-          second = (slot.list && slot.list.reason) ? String(slot.list.reason).slice(0, 300) : null;
-        }
+        const detail = rowDetailOf(b, slot);
+        const latestCell = detail.latestCell;
+        const latestTitle = detail.latestTitle;
+        const statusText = statusTextOf(b, slot);
+        const tone = detail.tone ? (detail.tone === "err" ? S.err : S.upd) : null;
+        const second = detail.second;
         const badge = Object.assign({}, S.badge, tone || {});
         const nameNode = canOpen
           ? h("button", {
               type: "button",
               title: (b.description || b.name) + (latestTitle ? " · " + latestTitle : ""),
+              "aria-label": rowAriaLabel(b, slot),
               ref: (el) => { if (el) btnRefs.current[b.name] = el; else delete btnRefs.current[b.name]; },
               onClick: (e) => { if (e && e.stopPropagation) e.stopPropagation(); rememberListContext(b.name); openPackage(b.name); scrollPluginPageToBottom(); },
               style: Object.assign({}, S.name, { font: "inherit", color: "inherit", background: "transparent", border: "none", padding: 0, cursor: "pointer", textAlign: "left" })
