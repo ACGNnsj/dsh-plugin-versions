@@ -9,9 +9,15 @@ window.__ModuleLoader__.load({
       root: { display: "flex", flexDirection: "column", gap: "10px", padding: "4px 2px", fontSize: "13px", lineHeight: 1.5, color: "inherit" },
       bar: { display: "flex", alignItems: "center", gap: "8px" },
       muted: { color: "var(--dsw-alias-label-secondary, rgba(128,128,128,0.62))" },
-      table: { display: "flex", flexDirection: "column", border: "1px solid var(--dsw-alias-border-l3, rgba(128,128,128,0.22))", borderRadius: "var(--dsw-radius-sm, 8px)", overflow: "hidden" },
-      row: { display: "grid", gridTemplateColumns: "minmax(96px,1.6fr) 64px 72px minmax(56px,1fr)", gap: "8px", padding: "9px 12px", borderTop: "1px solid var(--dsw-alias-border-l2, rgba(128,128,128,0.16))", alignItems: "center" },
-      head: { fontWeight: 600, background: "var(--dsw-alias-card-fill, rgba(128,128,128,0.07))", borderTop: "none" },
+      table: { border: "1px solid var(--dsw-alias-border-l3, rgba(128,128,128,0.22))", borderRadius: "var(--dsw-radius-sm, 8px)", width: "100%", borderCollapse: "collapse", borderSpacing: 0 },
+      colName: { width: "minmax(96px,1.6fr)" },
+      colCurr: { width: "64px" },
+      colLatest: { width: "72px" },
+      colStatus: { width: "minmax(56px,1fr)" },
+      cell: { padding: "9px 12px", borderTop: "1px solid var(--dsw-alias-border-l2, rgba(128,128,128,0.16))", verticalAlign: "middle" },
+      headCell: { padding: "9px 12px", fontWeight: 600, background: "var(--dsw-alias-card-fill, rgba(128,128,128,0.07))", textAlign: "left" },
+      groupCell: { padding: "9px 12px", borderTop: "1px solid var(--dsw-alias-border-l2, rgba(128,128,128,0.16))", fontWeight: 600, background: "var(--dsw-alias-card-fill, rgba(128,128,128,0.07))", textAlign: "left" },
+      plain: { minWidth: 0, overflowWrap: "anywhere" },
       name: { fontWeight: 600, whiteSpace: "normal", overflowWrap: "anywhere" },
       badge: { display: "inline-block", padding: "1px 7px", borderRadius: "999px", fontSize: "12px", border: "1px solid currentColor" },
       upd: { color: "var(--dsw-alias-state-success-primary, #2f9e63)" },
@@ -781,8 +787,12 @@ window.__ModuleLoader__.load({
         return h("div", { style: S.root }, header, h("div", { style: S.muted }, "没有已安装的组合包。"));
       }
 
-      const head = h("div", { style: Object.assign({}, S.row, S.head) },
-        h("span", null, "组合包"), h("span", null, "当前版本"), h("span", null, "最新版本"), h("span", null, "状态"));
+      const head = h("thead", null,
+        h("tr", null,
+          h("th", { scope: "col", style: S.headCell }, "组合包"),
+          h("th", { scope: "col", style: S.headCell }, "当前版本"),
+          h("th", { scope: "col", style: S.headCell }, "最新版本"),
+          h("th", { scope: "col", style: S.headCell }, "状态")));
 
       const ordered = installed;  // spec §2.1：组内按名排（localeCompare），组序固定，不再单独置顶
       const rowNode = (b) => {
@@ -806,19 +816,20 @@ window.__ModuleLoader__.load({
               style: Object.assign({}, S.name, { font: "inherit", color: "inherit", background: "transparent", border: "none", padding: 0, cursor: "pointer", textAlign: "left" })
             }, b.name)
           : h("span", { style: S.name }, b.name);
-        const cells = [
-          nameNode,
-          h("span", { style: { minWidth: 0, overflowWrap: "anywhere" } }, b.version || "—"),
-          h("span", { style: { minWidth: 0, overflowWrap: "anywhere" }, title: latestTitle || undefined }, latestCell),
-          h("span", { style: { minWidth: 0, overflowWrap: "anywhere" } }, h("span", { style: badge }, statusText))
-        ];
-        if (second) cells.push(h("span", { style: { gridColumn: "1 / -1", color: "var(--dsw-alias-label-tertiary, rgba(128,128,128,0.65))", fontSize: "11px" } }, second));
-        return h("div", {
+        const rowTr = h("tr", {
           key: b.name,
-          style: Object.assign({}, S.row, canOpen ? S.click : {}),
+          style: canOpen ? S.click : undefined,
           title: (b.description || b.name) + (latestTitle ? " · " + latestTitle : ""),
           onClick: canOpen ? () => { rememberListContext(b.name); openPackage(b.name); scrollPluginPageToBottom(); } : undefined
-        }, cells);
+        },
+          h("td", { style: S.cell }, nameNode),
+          h("td", { style: S.cell }, h("span", { style: S.plain }, b.version || "—")),
+          h("td", { style: S.cell }, h("span", { style: Object.assign({}, S.plain), title: latestTitle || undefined }, latestCell)),
+          h("td", { style: S.cell }, h("span", { style: S.plain }, h("span", { style: badge }, statusText))));
+        if (!second) return rowTr;
+        return [rowTr,
+          h("tr", { key: b.name + "#second" },
+            h("td", { colSpan: 4, style: Object.assign({}, S.cell, { color: "var(--dsw-alias-label-tertiary, rgba(128,128,128,0.65))", fontSize: "11px" }) }, second))];
       };
       const groups = [];
       for (let gi = 0; gi < GROUP_DEFS.length; gi += 1) {
@@ -829,17 +840,22 @@ window.__ModuleLoader__.load({
           .filter((b) => matchesQuery(b, rows[b.name] || null, q))
           .sort((a, b) => String(a.name).localeCompare(String(b.name)));
         if (members.length === 0) continue;
-        groups.push(h("div", { key: "head-" + def.key, style: Object.assign({}, S.row, S.head) },
-          h("span", { style: { gridColumn: "1 / -1" } }, def.label + " · " + members.length)));
+        groups.push(h("tr", { key: "head-" + def.key },
+          h("th", { scope: "rowgroup", colSpan: 4, style: S.groupCell }, def.label + " · " + members.length)));
         members.forEach((m) => { groups.push(rowNode(m)); });
       }
       const visibleCount = installed.filter((b) => chipAllows(chip, groupKeyOf(b, rows[b.name] || null)) && matchesQuery(b, rows[b.name] || null, q)).length;
       const emptyHint = (visibleCount === 0)
-        ? h("div", { style: Object.assign({}, S.row, S.muted) }, chip === "all" && q ? "没有匹配的组合包，清空搜索恢复全表。" : "该筛选下暂无组合包。")
+        ? h("tr", null, h("td", { colSpan: 4, style: Object.assign({}, S.cell, S.muted) }, chip === "all" && q ? "没有匹配的组合包，清空搜索恢复全表。" : "该筛选下暂无组合包。"))
         : null;
       return h("div", { style: S.root },
         header,
-        h("div", { style: S.table }, head, groups, emptyHint),
+        h("table", { style: S.table },
+          h("colgroup", null,
+            h("col", { style: S.colName }), h("col", { style: S.colCurr }),
+            h("col", { style: S.colLatest }), h("col", { style: S.colStatus })),
+          head,
+          h("tbody", { style: { display: "contents" } }, groups, emptyHint)),
         h("div", { style: S.muted }, "点一行打开官方组合包页面；更新在官方的「版本」区块里完成。")
       );
     }
