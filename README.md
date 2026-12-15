@@ -66,10 +66,11 @@ icon.svg              列表图标
 
 宿主在安装、启用、以及列出可安装版本时会校验这个区间（`evaluatePluginCompatibility()`，预发布版也计入区间），不满足就拒绝装载，而不是装上去再炸。
 
-字段层面还做了双兼容：DSH 0.2.2 起 `pluginManager.listBundles()` 把「能否更新」从布尔 `updatable` 改成了 `update: "registry" | "git"`，本插件两个字段都认（`updateKind()`），新旧宿主都不会把整张表判成「无官方版本区块」。DSH 0.3.0-rc.1 给 `listBundles()` 新增了可选参数 `ListBundlesOptions{names?}`，无参调用在两版都合法；插件页槽位（`plugins.tab` 含 `openPackage`、`plugins.detail.actions`/`section` 以 `subject` 渲染）在 0.3.0-rc.1 仍保留，客户端无需改动。
+字段层面还做了双兼容：DSH 0.2.2 起 `pluginManager.listBundles()` 把「能否更新」从布尔 `updatable` 改成了 `update: "registry" | "git"`，本插件两个字段都认（`updateKind()`），新旧宿主都不会把整张表判成「无官方版本区块」。DSH 0.3.0-rc.1 给 `listBundles()` 新增了可选参数 `ListBundlesOptions{names?}`，但运行时按参数个数硬校验：无参调用直接报「expected 1 argument(s), got 0」，整表读不出；旧版宿主只收 0 参。故客户端做双兼容（与 `listVersions` 同口径）：先传 `listBundles({})`（空对象即全量），撞「expected 0 argument」再退回无参。插件页槽位（`plugins.tab` 含 `openPackage`、`plugins.detail.actions`/`section` 以 `subject` 渲染）在 0.3.0-rc.1 仍保留。真机复验（2026-12-15，宿主 0.3.0-rc.1）：发 0.1.23 后版本一览正常读取，不再报读取失败。
 
 ## 变更记录
 
+- **0.1.23** — 修复 DSH 0.3.0-rc.1 真机读取失败：宿主运行时硬校验 `listBundles` 参数个数，无参调用报「expected 1 argument(s), got 0」，版本一览整表读不出（0.1.22 只放宽了 `engines.dsh` 区间、误判「无参两版都合法」）。现做双兼容：先传 `listBundles({})` 取全量，旧宿主撞「expected 0 argument」才退回无参，与 `listVersions` 的双兼容同口径；探针新增 rc.1 与旧宿主两种 arity mock 回归，四探针全绿。0.1.22 的 engines 区间放宽保留不变。
 - **0.1.22** — 兼容 DSH 0.3.0-rc.1：`engines.dsh` 由 `<0.3.0-0` 放宽到 `<0.4.0-0`（原区间按 semver 顺序排除 `0.3.0-rc.1` 与 `0.3.0`，宿主会直接拒绝装载）。对照官方 0.3.0-rc.1 包核实：`listBundles` 仅新增可选参数、`BundleInfo` 字段不变、`plugins.tab`/`plugins.detail.*` 槽位与 `openPackage`/`subject` 契约保留，故客户端代码不改。
 - **0.1.21** — 语义化表格：列表从 div 网格改为原生 `<table>`/`<thead>`/`<th scope>`/`<colgroup>` 结构，屏幕阅读器与表格导航可按行列定位；数据行四列、第二行原因行、分组行与空态行全部以 `<tr>`/`<td>`/`<th scope="rowgroup">` 表达，窄屏列宽与折行口径不变（`96/64/72/56` + `minWidth:0`），500px 窗口无横向溢出；纯函数口径（计数/分组/搜索/aria）未动。
 - **0.1.20** — 逐行 aria-label 全文案：包名 button 的可达名从只读包名升级为「打开官方更新方块：包名 当前版本 最新版本 状态（含原因）」全文案，屏幕阅读器一次听清整行；行详情抽成 `rowDetailOf`/`rowAriaLabel` 纯函数，与视觉渲染、第二行原因同源，不另写一份口径。

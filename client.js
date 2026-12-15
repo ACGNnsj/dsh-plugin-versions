@@ -539,7 +539,22 @@ window.__ModuleLoader__.load({
         const load = (pm) => {
           setPmState(pm);
           setRefreshing(true);
-          Promise.resolve().then(() => pm.listBundles()).then((res) => {
+          // 宿主双兼容: DSH 0.3.0-rc.1 起 listBundles 必须带一个 options 参
+          // ({names?}, 空对象即全量), 无参在运行时直接报 "expected 1 argument(s), got 0";
+          // 旧版宿主只收 0 参, 撞上参数个数报错就退回无参调用。这条路与 listVersions 同口径。
+          let useOptions = true;
+          const callBundles = async () => {
+            try {
+              return await (useOptions ? pm.listBundles({}) : pm.listBundles());
+            } catch (err) {
+              if (useOptions && /expected\s+0\s+argument/i.test(String((err && err.message) || err))) {
+                useOptions = false;
+                return await pm.listBundles();
+              }
+              throw err;
+            }
+          };
+          callBundles().then((res) => {
             if (cancelled) return;
             if (res && res.ok === false) {
               const e = res.error || {};
