@@ -9,11 +9,11 @@ window.__ModuleLoader__.load({
       root: { display: "flex", flexDirection: "column", gap: "10px", padding: "4px 2px", fontSize: "13px", lineHeight: 1.5, color: "inherit" },
       bar: { display: "flex", alignItems: "center", gap: "8px" },
       muted: { color: "var(--dsw-alias-label-secondary, rgba(128,128,128,0.62))" },
-      table: { border: "1px solid var(--dsw-alias-border-l3, rgba(128,128,128,0.22))", borderRadius: "var(--dsw-radius-sm, 8px)", width: "100%", borderCollapse: "collapse", borderSpacing: 0 },
-      colName: { width: "minmax(96px,1.6fr)" },
+      table: { border: "1px solid var(--dsw-alias-border-l3, rgba(128,128,128,0.22))", borderRadius: "var(--dsw-radius-sm, 8px)", width: "100%", borderCollapse: "collapse", borderSpacing: 0, tableLayout: "fixed" },
+      colName: { width: "auto" },
       colCurr: { width: "64px" },
       colLatest: { width: "72px" },
-      colStatus: { width: "minmax(56px,1fr)" },
+      colStatus: { width: "88px" },
       cell: { padding: "9px 12px", borderTop: "1px solid var(--dsw-alias-border-l2, rgba(128,128,128,0.16))", verticalAlign: "middle" },
       headCell: { padding: "9px 12px", fontWeight: 600, background: "var(--dsw-alias-card-fill, rgba(128,128,128,0.07))", textAlign: "left" },
       groupCell: { padding: "9px 12px", borderTop: "1px solid var(--dsw-alias-border-l2, rgba(128,128,128,0.16))", fontWeight: 600, background: "var(--dsw-alias-card-fill, rgba(128,128,128,0.07))", textAlign: "left" },
@@ -870,7 +870,7 @@ window.__ModuleLoader__.load({
             h("col", { style: S.colName }), h("col", { style: S.colCurr }),
             h("col", { style: S.colLatest }), h("col", { style: S.colStatus })),
           head,
-          h("tbody", { style: { display: "contents" } }, groups, emptyHint)),
+          h("tbody", null, groups, emptyHint)),
         h("div", { style: S.muted }, "点一行打开官方组合包页面；更新在官方的「版本」区块里完成。")
       );
     }
