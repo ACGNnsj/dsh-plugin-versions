@@ -13,7 +13,7 @@ window.__ModuleLoader__.load({
       colName: { width: "auto" },
       colCurr: { width: "64px" },
       colLatest: { width: "72px" },
-      colStatus: { width: "88px" },
+      colStatus: { width: "128px" },
       cell: { padding: "9px 12px", borderTop: "1px solid var(--dsw-alias-border-l2, rgba(128,128,128,0.16))", verticalAlign: "middle" },
       headCell: { padding: "9px 12px", fontWeight: 600, background: "var(--dsw-alias-card-fill, rgba(128,128,128,0.07))", textAlign: "left" },
       groupCell: { padding: "9px 12px", borderTop: "1px solid var(--dsw-alias-border-l2, rgba(128,128,128,0.16))", fontWeight: 600, background: "var(--dsw-alias-card-fill, rgba(128,128,128,0.07))", textAlign: "left" },
